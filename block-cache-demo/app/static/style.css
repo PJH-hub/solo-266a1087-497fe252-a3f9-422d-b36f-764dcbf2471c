@@ -1,0 +1,113 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: #0f1420;
+  color: #d7deea;
+  font-size: 14px;
+}
+header {
+  padding: 18px 24px 10px;
+  background: #161d2e;
+  border-bottom: 1px solid #243049;
+}
+h1 { margin: 0 0 6px; font-size: 20px; }
+h1 small { font-size: 12px; color: #8b97ad; font-weight: normal; margin-left: 10px; }
+h2 { font-size: 15px; margin: 0 0 12px; color: #a9c3ff; }
+.meta { color: #8b97ad; font-size: 12px; }
+main { padding: 18px 24px 40px; max-width: 1280px; margin: 0 auto; }
+.panel {
+  background: #161d2e;
+  border: 1px solid #243049;
+  border-radius: 10px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+@media (max-width: 980px) { .two-col { grid-template-columns: 1fr; } }
+
+.toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+button {
+  background: #243049;
+  color: #d7deea;
+  border: 1px solid #334364;
+  border-radius: 6px;
+  padding: 7px 14px;
+  cursor: pointer;
+  font-size: 13px;
+}
+button:hover { border-color: #5a7bb8; }
+button.primary { background: #2b5cb8; border-color: #3a6fd4; }
+button.danger { background: #7a2b38; border-color: #a03a4a; }
+button.small { padding: 3px 8px; font-size: 12px; }
+.sel-all, .auto { color: #aab6cc; font-size: 13px; display: flex; gap: 6px; align-items: center; }
+
+.grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
+@media (max-width: 980px) { .grid { grid-template-columns: repeat(4, 1fr); } }
+.block-card {
+  border: 1px solid #334364;
+  border-radius: 8px;
+  padding: 8px;
+  background: #1a2338;
+  cursor: pointer;
+  position: relative;
+  min-height: 86px;
+}
+.block-card.selected { outline: 2px solid #6ea0ff; }
+.block-card.prewarm { background: #2e3a1f; border-color: #6f8f3a; }
+.block-card.prewarm-used { background: #3a3f1f; border-color: #a89c3a; }
+.block-card.startup { background: #1f3a2e; border-color: #3a8f6f; }
+.block-card.inflight { background: #3a2430; border-color: #b85a7b; animation: pulse 1.1s infinite; }
+@keyframes pulse { 50% { opacity: 0.55; } }
+.block-card .idx { font-weight: bold; font-size: 15px; }
+.block-card .kind { font-size: 11px; color: #9fb0cc; margin-top: 4px; }
+.block-card .stat { font-size: 11px; color: #7f8da6; margin-top: 2px; }
+.block-card input { position: absolute; top: 8px; right: 8px; }
+
+.chip { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; margin-right: 6px; }
+.chip.empty { background: #1a2338; border: 1px solid #334364; }
+.chip.prewarm { background: #2e3a1f; border: 1px solid #6f8f3a; }
+.chip.prewarm-used { background: #3a3f1f; border: 1px solid #a89c3a; }
+.chip.startup { background: #1f3a2e; border: 1px solid #3a8f6f; }
+.chip.inflight { background: #3a2430; border: 1px solid #b85a7b; }
+.hint { color: #8b97ad; font-size: 12px; margin: 10px 0 0; }
+
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #243049; }
+th { color: #8b97ad; font-weight: 600; }
+td input[type="number"], td input[type="text"] {
+  width: 80px; background: #0f1420; border: 1px solid #334364; color: #d7deea;
+  border-radius: 4px; padding: 3px 6px;
+}
+#cacheSummary { margin-bottom: 10px; color: #aab6cc; }
+.bar { height: 8px; background: #0f1420; border-radius: 4px; overflow: hidden; margin: 6px 0; }
+.bar > div { height: 100%; background: linear-gradient(90deg, #3a6fd4, #6ea0ff); }
+
+.events {
+  max-height: 360px; overflow-y: auto;
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11.5px; background: #0f1420; border: 1px solid #243049;
+  border-radius: 6px; padding: 8px;
+}
+.ev { padding: 2px 0; border-bottom: 1px dotted #1c2536; display: flex; gap: 8px; }
+.ev .ts { color: #64718a; flex: 0 0 64px; }
+.ev .name { flex: 0 0 150px; font-weight: 600; }
+.ev.fetch-failed .name, .ev.startup-read-failed .name { color: #ff8095; }
+.ev.fetch-ok .name, .ev.startup-hit .name, .ev.store .name { color: #7ee0b0; }
+.ev.prewarm-skip .name, .ev.evict .name { color: #e0c97e; }
+.ev .detail { color: #9fb0cc; word-break: break-all; }
+
+.read-result {
+  background: #0f1420; border: 1px solid #243049; border-radius: 6px;
+  padding: 10px; font-size: 12px; max-height: 420px; overflow: auto;
+}
+.read-result .kv { display: grid; grid-template-columns: 130px 1fr; gap: 4px 10px; margin-bottom: 10px; }
+.read-result .kv b { color: #8b97ad; font-weight: normal; }
+.read-result pre {
+  background: #161d2e; border: 1px solid #243049; border-radius: 6px;
+  padding: 8px; white-space: pre-wrap; word-break: break-all;
+  font-size: 11px; max-height: 200px; overflow: auto; margin: 6px 0;
+}
+.ok { color: #7ee0b0; }
+.bad { color: #ff8095; }
+.warn { color: #e0c97e; }

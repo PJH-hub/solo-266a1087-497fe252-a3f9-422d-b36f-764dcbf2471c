@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>虚机镜像块缓存演示</title>
+<link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+<header>
+  <h1>虚机镜像块缓存 <small>aiohttp · 预热 / 启动读 / 回源故障注入</small></h1>
+  <div id="meta" class="meta">加载中…</div>
+</header>
+
+<main>
+<section class="panel">
+  <h2>1. 选择块并操作</h2>
+  <div class="toolbar">
+    <label class="sel-all"><input type="checkbox" id="selectAll" /> 全选</label>
+    <button id="btnPrewarm" class="primary">预热选中块</button>
+    <button id="btnStartup">按选中块执行启动读</button>
+    <button id="btnReset" class="danger">重置缓存与故障注入</button>
+    <label class="auto"><input type="checkbox" id="autoRefresh" checked /> 1 秒自动刷新</label>
+  </div>
+  <div id="blockGrid" class="grid"></div>
+  <p class="hint">
+    图例：<span class="chip empty">空位</span>
+    <span class="chip prewarm">预热块（未用）</span>
+    <span class="chip prewarm-used">预热块（已读）</span>
+    <span class="chip startup">启动用块</span>
+    <span class="chip inflight">回源中</span>
+  </p>
+</section>
+
+<section class="panel two-col">
+  <div>
+    <h2>2. 缓存内容</h2>
+    <div id="cacheSummary"></div>
+    <table id="cacheTable">
+      <thead><tr><th>块</th><th>类型</th><th>已用</th><th>字节</th><th>最近读</th><th>操作</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <div>
+    <h2>3. 源站故障注入</h2>
+    <p class="hint">对样例源的指定块设置慢回源延迟、瞬时失败次数或持续失败开关。</p>
+    <table id="originTable">
+      <thead><tr><th>块</th><th>延迟(s)</th><th>瞬时失败次数</th><th>持续失败</th><th>回源次数</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel two-col">
+  <div>
+    <h2>4. 启动读内容查看</h2>
+    <div id="readResult" class="read-result">在上方对某个块点「启动读」后，这里显示命中/跳过原因与读出内容。</div>
+  </div>
+  <div>
+    <h2>5. 事件流（命中 / 跳过原因 / 回源）</h2>
+    <div id="eventLog" class="events"></div>
+  </div>
+</section>
+</main>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
