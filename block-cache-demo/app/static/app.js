@@ -15,18 +15,39 @@ const post = (path, body) =>
 
 let META = { block_count: 0, capacity: 0 };
 let STATE = null;
+let SOURCE = { host: null, resident: [] };
 const selected = new Set();
 
 async function loadMeta() {
   META = await api("/api/meta");
   $("#meta").textContent =
-    `共 ${META.block_count} 个块 · 缓存容量 ${META.capacity} 块 · 源站 ${META.origin}`;
+    `共 ${META.block_count} 个块 · 缓存容量 ${META.capacity} 块 · 源站 ${META.origin}` +
+    (META.handover?.enabled ? ` · 交接源 ${META.handover.source}` : " · 未配置交接源");
+  if (META.handover?.enabled) {
+    $("#handoverDelay").value = META.handover.default_delay ?? 0.5;
+  } else {
+    $("#btnHandover").disabled = true;
+    $("#btnHandover").title = "未配置 PEER_URL，无法交接";
+  }
   renderBlockGrid();
   renderOriginTableSkeleton();
 }
 
+async function loadSource() {
+  if (!META.handover?.enabled) return;
+  try {
+    SOURCE = await api("/api/handover/source");
+    $("#sourceSummary").textContent =
+      `源机 ${SOURCE.host} 驻留 ${SOURCE.resident.length} 块：${SOURCE.resident.join(", ") || "（空）"}`;
+  } catch (e) {
+    SOURCE = { host: null, resident: [] };
+    $("#sourceSummary").textContent = `源机不可用：${e.message}`;
+  }
+}
+
 async function refreshState() {
   STATE = await api("/api/state");
+  await loadSource();
   renderBlockGrid();
   renderCacheTable();
   renderOriginTable();
@@ -60,9 +81,12 @@ function renderBlockGrid() {
     else if (e) {
       cls += ` ${e.kind}`;
       if (e.kind === "prewarm" && e.used) cls += " prewarm-used";
-      kindLabel = e.kind === "startup" ? "启动用块" : (e.used ? "预热块(已读)" : "预热块");
+      kindLabel = e.kind === "startup" ? "启动用块"
+        : e.kind === "handover" ? "交接块"
+        : (e.used ? "预热块(已读)" : "预热块");
     }
     if (selected.has(i)) cls += " selected";
+    if (SOURCE.resident.includes(i)) cls += " on-a";
     card.className = cls;
     const st = STATE?.stats?.[i] || {};
     card.innerHTML = `
@@ -90,17 +114,28 @@ function renderCacheTable() {
   const entries = entryMap();
   $("#cacheSummary").innerHTML =
     `已用 <b>${STATE.used}</b> / ${STATE.capacity} 块` +
-    (STATE.reserved > STATE.used ? `（含回源预留共 ${STATE.reserved}）` : "");
+    ((STATE.reserved ?? 0) > STATE.used ? `（含在途/交接预留共 ${STATE.reserved}）` : "");
   const bar = document.createElement("div");
   bar.className = "bar";
   bar.innerHTML = `<div style="width:${Math.min(100, (STATE.reserved / STATE.capacity) * 100)}%"></div>`;
   $("#cacheSummary").appendChild(bar);
 
+  for (const h of STATE.handovers || []) {
+    const div = document.createElement("div");
+    div.className = "handover-progress";
+    div.textContent =
+      `交接 ${h.id}：选中 ${h.targets.length} 块，需从 A 取 ${h.needed.length} 块，` +
+      `已收到 ${h.received.length} 块（预留 ${h.held_slots.length} 槽），` +
+      `已用 ${h.elapsed.toFixed(2)}s（尚未提交）`;
+    $("#cacheSummary").appendChild(div);
+  }
   for (const e of STATE.entries) {
+    const kindLabel = e.kind === "startup" ? '<span class="ok">启动用</span>'
+      : e.kind === "handover" ? '<span class="handover-tag">交接</span>' : "预热";
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td>#${e.block}</td>
-      <td>${e.kind === "startup" ? '<span class="ok">启动用</span>' : "预热"}</td>
+      <td>${kindLabel}</td>
       <td>${e.used ? "是" : "否"}</td>
       <td>${e.bytes}</td>
       <td>${new Date(e.last_read_at * 1000).toLocaleTimeString()}</td>
@@ -195,6 +230,8 @@ async function showReadResult(idx, result) {
       <b>共用回源</b><span>${result.shared_inflight ? "是（与慢预热共用同一回源）" : "否"}</span>
       <b>预热转换</b><span>${result.converted_from_prewarm ? "是，预热块 → 启动用块" : "—"}</span>
       <b>发生回源</b><span>${result.origin_fetch ? "是" : "否"}</span>`;
+  if (result.store_no_slot)
+    html += `<b>槽位</b><span class="warn">无可用槽位，已返回字节但未入缓存</span>`;
   if (result.error) html += `<b>错误</b><span class="bad">${escapeHtml(result.error)}</span>`;
   html += `</div>`;
   if (result.content) {
@@ -235,6 +272,35 @@ $("#btnStartup").onclick = async () => {
   if (!selected.size) return alert("请先选择块");
   for (const idx of [...selected].sort((a, b) => a - b)) await startupRead(idx);
 };
+$("#btnHandover").onclick = async () => {
+  if (!selected.size) return alert("请先选择要交接的块");
+  const blocks = [...selected].sort((a, b) => a - b);
+  const delay = Number($("#handoverDelay").value) || 0;
+  const box = $("#handoverResult");
+  box.innerHTML = `<span class="warn">交接进行中（${blocks.length} 块，延迟 ${delay}s/块）…</span>`;
+  try {
+    const r = await post("/api/handover", { blocks, delay_seconds: delay });
+    box.innerHTML = describeHandover(r);
+  } catch (e) {
+    box.innerHTML = `<span class="bad">交接请求失败: ${escapeHtml(e.message)}</span>`;
+  }
+  await refreshState();
+};
+
+function describeHandover(r) {
+  const ok = r.action === "committed";
+  let html = `<div class="kv">
+    <b>交接批次</b><span>${r.id || "—"}</span>
+    <b>结果</b><span>${ok ? '<span class="ok">整批提交</span>' : '<span class="bad">拒绝/失败，未写入任何块</span>'}</span>
+    <b>原因</b><span>${escapeHtml(r.reason || "—")}</span>
+    <b>源机</b><span>${escapeHtml(r.source || "—")}</span>`;
+  if (r.detail) html += `<b>说明</b><span>${escapeHtml(r.detail)}</span>`;
+  if (r.missing_blocks?.length) html += `<b>缺块</b><span class="bad">${r.missing_blocks.join(", ")}</span>`;
+  if (r.committed_blocks) html += `<b>本次写入</b><span>${r.committed_blocks.join(", ") || "（无，均已在 B）"}</span>`;
+  if (r.already_resident) html += `<b>B 已有</b><span>${r.already_resident.join(", ") || "—"}</span>`;
+  html += `<b>回源</b><span>${r.fetched_from_origin ? "是" : "否，全程未回源"}</span></div>`;
+  return html;
+}
 $("#btnReset").onclick = async () => {
   await post("/api/reset", {});
   selected.clear();

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import itertools
+import json
 import os
 import pathlib
 
@@ -82,6 +84,31 @@ class OriginClient:
             return await r.json()
 
 
+class PeerClient(OriginClient):
+    """Client for another cache host's handover endpoints (no origin access)."""
+
+    async def fetch_resident(self, blocks: list[int]) -> dict:
+        query = ",".join(str(i) for i in blocks)
+        async with self.session.get(
+            f"{self.base_url}/api/handover/data",
+            params={"blocks": query},
+            timeout=self.timeout,
+        ) as r:
+            text = await r.text()
+            if r.status >= 400:
+                raise RuntimeError(f"peer HTTP {r.status}: {text.strip()[:200]}")
+            return json.loads(text)
+
+    async def resident(self) -> dict:
+        async with self.session.get(
+            f"{self.base_url}/api/handover/self", timeout=self.timeout
+        ) as r:
+            text = await r.text()
+            if r.status >= 400:
+                raise RuntimeError(f"peer HTTP {r.status}: {text.strip()[:200]}")
+            return json.loads(text)
+
+
 def _data_payload(data: bytes) -> dict:
     preview = data[:128].decode("ascii", errors="replace")
     return {
@@ -99,11 +126,18 @@ async def index(request: web.Request) -> web.Response:
 @routes.get("/api/meta")
 async def meta(request: web.Request) -> web.Response:
     core: CacheCore = request.app["core"]
+    app: web.Application = request.app
     return web.json_response(
         {
             "block_count": request.app["block_count"],
             "capacity": core.capacity,
             "origin": request.app["origin"].base_url,
+            "host": app["host_name"],
+            "handover": {
+                "enabled": app["handover_source"] is not None,
+                "source": app["handover_source"].base_url if app["handover_source"] else None,
+                "default_delay": app["handover_delay"],
+            },
         }
     )
 
@@ -180,6 +214,107 @@ async def reset(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+# --------------------------------------------------------------- handover
+# Host A exposes its resident blocks here so host B can take them over.  The
+# source endpoint only ever reads A's local cache: it never falls back to the
+# origin, which is what lets A be switched off afterwards.
+@routes.get("/api/handover/self")
+async def handover_self(request: web.Request) -> web.Response:
+    core: CacheCore = request.app["core"]
+    return web.json_response(
+        {
+            "host": request.app["host_name"],
+            "resident": sorted(core.entries),
+            "capacity": core.capacity,
+        }
+    )
+
+
+@routes.get("/api/handover/data")
+async def handover_data(request: web.Request) -> web.Response:
+    core: CacheCore = request.app["core"]
+    count = request.app["block_count"]
+    raw = request.query.get("blocks", "")
+    try:
+        wants = [_validate_idx(int(x), count) for x in raw.split(",") if x.strip()]
+    except ValueError:
+        raise web.HTTPBadRequest(reason="blocks must be comma-separated integers")
+
+    found: dict[str, dict] = {}
+    missing: list[int] = []
+    for idx in wants:
+        entry = core.entries.get(idx)
+        if entry is None:
+            missing.append(idx)
+        else:
+            found[str(idx)] = {
+                "bytes": len(entry.data),
+                "kind": entry.kind,
+                "base64": base64.b64encode(entry.data).decode("ascii"),
+            }
+    return web.json_response(
+        {
+            "host": request.app["host_name"],
+            "blocks": found,
+            "missing": missing,
+            "origin_fetch": False,
+        }
+    )
+
+
+_handover_ids = itertools.count(1)
+
+
+@routes.get("/api/handover/source")
+async def handover_source_info(request: web.Request) -> web.Response:
+    """Proxy the source host's resident-block list (avoids cross-origin fetch)."""
+    source: PeerClient | None = request.app["handover_source"]
+    if source is None:
+        raise web.HTTPServiceUnavailable(reason="handover source not configured")
+    try:
+        return web.json_response(await source.resident())
+    except Exception as exc:  # noqa: BLE001
+        raise web.HTTPBadGateway(reason=f"source unavailable: {exc}")
+
+
+@routes.post("/api/handover")
+async def start_handover(request: web.Request) -> web.Response:
+    """Take over startup blocks from another cache host (host A)."""
+    core: CacheCore = request.app["core"]
+    source: PeerClient | None = request.app["handover_source"]
+    count = request.app["block_count"]
+    if source is None:
+        raise web.HTTPServiceUnavailable(
+            reason="handover source not configured (set PEER_URL)"
+        )
+    try:
+        body = await request.json()
+    except Exception:
+        raise web.HTTPBadRequest(reason="body must be JSON")
+    if not isinstance(body, dict):
+        raise web.HTTPBadRequest(reason="body must be a JSON object")
+    try:
+        blocks = [_validate_idx(int(i), count) for i in body.get("blocks", [])]
+    except (TypeError, ValueError):
+        raise web.HTTPBadRequest(reason="blocks must be a list of integers")
+    delay = float(body.get("delay_seconds", request.app["handover_delay"]))
+    if delay < 0:
+        raise web.HTTPBadRequest(reason="delay_seconds must be >= 0")
+    handover_id = f"h{next(_handover_ids)}"
+
+    async def collect(needed: list[int]) -> dict[int, bytes]:
+        payload = await source.fetch_resident(needed)
+        return {
+            int(k): base64.b64decode(v["base64"])
+            for k, v in payload.get("blocks", {}).items()
+        }
+
+    result = await core.request_handover(handover_id, blocks, collect, delay=delay)
+    result["id"] = handover_id
+    result["source"] = source.base_url
+    return web.json_response(result)
+
+
 # Origin fault-injection proxies used by the UI.
 @routes.get("/api/origin/config")
 async def origin_config(request: web.Request) -> web.Response:
@@ -229,19 +364,32 @@ async def on_startup(app: web.Application) -> None:
         capacity=app["capacity"],
         fetch=origin.fetch_block,
     )
+    if app["handover_source"] is not None:
+        await app["handover_source"].startup()
 
 
 async def on_cleanup(app: web.Application) -> None:
     await app["origin"].close()
+    if app["handover_source"] is not None:
+        await app["handover_source"].close()
 
 
 def create_app() -> web.Application:
     app = web.Application()
+    host_port = int(os.environ.get("PORT", "8080"))
+    app["host_name"] = os.environ.get("HOST_NAME", "cache")
     app["origin"] = OriginClient(
         base_url=os.environ.get("ORIGIN_URL", "http://localhost:8081"),
         timeout=float(os.environ.get("ORIGIN_TIMEOUT", "30")),
     )
     app["capacity"] = int(os.environ.get("CACHE_CAPACITY", "8"))
+    peer_url = os.environ.get("PEER_URL") or os.environ.get("HANDOVER_SOURCE_URL")
+    app["handover_source"] = (
+        PeerClient(base_url=peer_url, timeout=float(os.environ.get("PEER_TIMEOUT", "30")))
+        if peer_url
+        else None
+    )
+    app["handover_delay"] = float(os.environ.get("HANDOVER_DELAY", "0"))
     app.add_routes(routes)
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)
@@ -250,4 +398,8 @@ def create_app() -> web.Application:
 
 
 if __name__ == "__main__":
-    web.run_app(create_app(), host="0.0.0.0", port=8080)
+    web.run_app(
+        create_app(),
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", "8080")),
+    )

@@ -11,18 +11,49 @@ services:
       timeout: 3s
       retries: 10
 
-  cache:
+  # Host A: the cache that is about to be taken out of service.  It shares the
+  # origin and exposes its resident blocks for handover.
+  cache-a:
     build: .
-    container_name: bcd-cache
+    container_name: bcd-cache-a
     command: ["python", "app/cache_app.py"]
     environment:
+      HOST_NAME: cache-a
+      PORT: "8082"
       ORIGIN_URL: http://origin:8081
       CACHE_CAPACITY: "8"
       ORIGIN_TIMEOUT: "30"
     ports:
+      - "8082:8082"
+    depends_on:
+      origin:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8082/api/meta')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Host B: the cache that stays online.  It takes over blocks from A and
+  # serves ordinary startup reads from the origin meanwhile.
+  cache-b:
+    build: .
+    container_name: bcd-cache-b
+    command: ["python", "app/cache_app.py"]
+    environment:
+      HOST_NAME: cache-b
+      PORT: "8080"
+      ORIGIN_URL: http://origin:8081
+      CACHE_CAPACITY: "8"
+      ORIGIN_TIMEOUT: "30"
+      PEER_URL: http://cache-a:8082
+      HANDOVER_DELAY: "0.5"
+    ports:
       - "8080:8080"
     depends_on:
       origin:
+        condition: service_healthy
+      cache-a:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8080/api/meta')"]

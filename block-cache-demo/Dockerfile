@@ -10,7 +10,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app/ ./app/
 
-EXPOSE 8080 8081
+EXPOSE 8080 8081 8082
 
 # Default service; docker-compose overrides the command per service.
 CMD ["python", "app/origin_app.py"]

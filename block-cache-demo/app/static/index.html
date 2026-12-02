@@ -28,8 +28,24 @@
     <span class="chip prewarm">预热块（未用）</span>
     <span class="chip prewarm-used">预热块（已读）</span>
     <span class="chip startup">启动用块</span>
+    <span class="chip handover">交接块</span>
     <span class="chip inflight">回源中</span>
+    <span class="chip on-a">A 驻留</span>
   </p>
+</section>
+
+<section class="panel">
+  <h2>1b. 停机交接：把 A 上的块迁到本机</h2>
+  <p class="hint">
+    勾选要交接的启动块。B 已缓存的块直接计入；其余只从 A 当前驻留的内容取，
+    全程不回源。所选块需在本机一次备齐才提交；缺块或空位不足会整批拒绝，且不会淘汰本机已有块。
+  </p>
+  <div class="toolbar">
+    <label class="auto">交接延迟（秒/块）<input type="number" id="handoverDelay" min="0" step="0.1" value="0.5" /></label>
+    <button id="btnHandover" class="primary">交接选中块到本机</button>
+    <span id="sourceSummary" class="meta">源机状态读取中…</span>
+  </div>
+  <div id="handoverResult" class="read-result">尚未执行交接。</div>
 </section>
 
 <section class="panel two-col">
